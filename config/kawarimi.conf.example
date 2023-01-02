@@ -1,0 +1,20 @@
+# kawarimi.conf.example
+# Minimal example config. Copy to kawarimi.conf and adjust per target.
+# Environment variables override file values. Secrets are read from the env,
+# never stored here.
+
+[TARGET web]
+DRIVER=plain
+HEALTH_PATH=/healthz
+HEALTH_INTERVAL=5
+HEALTH_RETRIES=3
+HEALTH_TIMEOUT=5
+CANARY_STEPS="5 25 50 100"
+CANARY_HOLD_SECONDS=30
+DRAIN_SECONDS=60
+OBSERVE_SECONDS=120
+FLAG_PROVIDER=file
+METRICS_URL=
+MAX_ERROR_RATE=5
+MAX_P95_MS=500
+MAX_REGRESSION_PCT=10
