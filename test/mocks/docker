@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Mock docker — prints nothing, exits 0. Tests never touch a real daemon.
+exit 0

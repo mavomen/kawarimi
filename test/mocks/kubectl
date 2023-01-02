@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Mock kubectl — prints nothing, exits 0. Tests never touch a real cluster.
+exit 0

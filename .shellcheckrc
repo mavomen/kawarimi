@@ -1,0 +1,5 @@
+# ShellCheck configuration for kawarimi (bash 5.2 baseline).
+# See https://github.com/koalaman/shellcheck/wiki/Directives
+
+shellcheck=bash
+enable=all

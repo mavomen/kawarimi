@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Mock curl — prints nothing, exits 0. Tests never make real HTTP requests.
+exit 0
