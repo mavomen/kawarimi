@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Mock nginx — prints nothing, exits 0. Tests never touch a real nginx.
+exit 0
