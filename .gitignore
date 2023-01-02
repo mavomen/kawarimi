@@ -1,0 +1,13 @@
+# Kawarimi state and logs
+state/
+*.log
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# Dependencies
+node_modules/
