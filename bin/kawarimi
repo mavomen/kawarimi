@@ -33,6 +33,11 @@ source "${SCRIPT_DIR}/../lib/log.sh"
 source "${SCRIPT_DIR}/../lib/config.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/state.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/trap.sh"
+
+# Install central trap for EXIT/INT/TERM (rollback hook framework).
+trap::install
 
 # cli::usage — print full usage to stdout.
 cli::usage() {
