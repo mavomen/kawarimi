@@ -52,6 +52,71 @@ health::_interval() {
   printf '%s' "${interval:-5}"
 }
 
+# health::_gate_consecutive <target> — print required consecutive passes.
+health::_gate_consecutive() {
+  local target="$1" consecutive
+  consecutive="$(config::get "${target}" "HEALTH_GATE_CONSECUTIVE")"
+  printf '%s' "${consecutive:-3}"
+}
+
+# health::_gate_deadline <target> — print gate deadline in seconds.
+health::_gate_deadline() {
+  local target="$1" deadline
+  deadline="$(config::get "${target}" "HEALTH_GATE_DEADLINE")"
+  printf '%s' "${deadline:-60}"
+}
+
+# health::gate <target> — require N consecutive healthy checks within deadline.
+#   Resets counter on each failure. Exit codes:
+#   0 = consecutive threshold met, 1 = unhealthy during gate,
+#   2 = error/misconfigured, 3 = deadline exceeded.
+health::gate() {
+  local target="$1" consecutive deadline start now consecutive_count interval
+  local check_rc
+
+  consecutive="$(health::_gate_consecutive "${target}")"
+  deadline="$(health::_gate_deadline "${target}")"
+  start="$(date +%s)"
+  consecutive_count=0
+
+  while true; do
+    now="$(date +%s)"
+    if [[ $((now - start)) -ge "${deadline}" ]]; then
+      log::warn "target '${target}': gate deadline exceeded after ${deadline}s"
+      return 3
+    fi
+
+    health::check "${target}"
+    check_rc=$?
+    case "${check_rc}" in
+      0)
+        consecutive_count=$((consecutive_count + 1))
+        log::debug "target '${target}': gate consecutive=${consecutive_count}/${consecutive}"
+        if [[ "${consecutive_count}" -ge "${consecutive}" ]]; then
+          log::info "target '${target}': gate passed (${consecutive} consecutive healthy)"
+          return 0
+        fi
+        ;;
+      1)
+        consecutive_count=0
+        log::warn "target '${target}': gate consecutive counter reset (unhealthy)"
+        return 1
+        ;;
+      2|3)
+        log::error "target '${target}': gate error (rc=${check_rc})"
+        return "${check_rc}"
+        ;;
+      *)
+        log::error "target '${target}': gate unexpected rc=${check_rc}"
+        return 2
+        ;;
+    esac
+
+    interval="$(health::_interval "${target}")"
+    sleep "${interval}"
+  done
+}
+
 # health::check <target> — perform one health check with retries.
 #   Exit codes: 0 = healthy, 1 = unhealthy, 2 = error/misconfigured.
 health::check() {
