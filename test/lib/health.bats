@@ -136,7 +136,7 @@ EOF
   [ "${status}" -eq 1 ]
 }
 
-@test "health::check default expected status 200" {
+@test "health::gate default expected status 200" {
   export MOCK_CURL_CODE=200
   export MOCK_CURL_BODY="ok"
   cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
@@ -150,4 +150,86 @@ EOF
   export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
   run health::check web
   [ "${status}" -eq 0 ]
+}
+
+@test "health::gate passes with 3 consecutive healthy" {
+  export MOCK_CURL_CODE=200
+  export MOCK_CURL_BODY="ok"
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+HEALTH_URL=http://localhost:8080/healthz
+HEALTH_INTERVAL=0
+HEALTH_RETRIES=1
+HEALTH_TIMEOUT=2
+HEALTH_GATE_CONSECUTIVE=3
+HEALTH_GATE_DEADLINE=60
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::gate web
+  [ "${status}" -eq 0 ]
+}
+
+@test "health::gate passes with 2 consecutive healthy" {
+  export MOCK_CURL_CODE=200
+  export MOCK_CURL_BODY="ok"
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+HEALTH_URL=http://localhost:8080/healthz
+HEALTH_INTERVAL=0
+HEALTH_RETRIES=1
+HEALTH_TIMEOUT=2
+HEALTH_GATE_CONSECUTIVE=2
+HEALTH_GATE_DEADLINE=60
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::gate web
+  [ "${status}" -eq 0 ]
+}
+
+@test "health::gate fails immediately on unhealthy" {
+  export MOCK_CURL_CODE=500
+  export MOCK_CURL_BODY="error"
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+HEALTH_URL=http://localhost:8080/healthz
+HEALTH_INTERVAL=0
+HEALTH_RETRIES=1
+HEALTH_TIMEOUT=2
+HEALTH_GATE_CONSECUTIVE=3
+HEALTH_GATE_DEADLINE=60
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::gate web
+  [ "${status}" -eq 1 ]
+}
+
+@test "health::gate deadline exceeded" {
+  export MOCK_CURL_CODE=200
+  export MOCK_CURL_BODY="ok"
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+HEALTH_URL=http://localhost:8080/healthz
+HEALTH_INTERVAL=1
+HEALTH_RETRIES=1
+HEALTH_TIMEOUT=2
+HEALTH_GATE_CONSECUTIVE=100
+HEALTH_GATE_DEADLINE=1
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::gate web
+  [ "${status}" -eq 3 ]
+}
+
+@test "health::gate missing URL returns exit 2" {
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::gate web
+  [ "${status}" -eq 2 ]
 }
