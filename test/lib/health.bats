@@ -233,3 +233,71 @@ EOF
   run health::gate web
   [ "${status}" -eq 2 ]
 }
+
+@test "health::observe passes all healthy" {
+  export MOCK_CURL_CODE=200
+  export MOCK_CURL_BODY="ok"
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+HEALTH_URL=http://localhost:8080/healthz
+HEALTH_INTERVAL=0
+HEALTH_RETRIES=1
+HEALTH_TIMEOUT=2
+HEALTH_OBSERVE_DURATION=1
+HEALTH_OBSERVE_INTERVAL=0
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::observe web
+  [ "${status}" -eq 0 ]
+}
+
+@test "health::observe fails on first unhealthy" {
+  export MOCK_CURL_CODE=200
+  export MOCK_CURL_BODY="ok"
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+HEALTH_URL=http://localhost:8080/healthz
+HEALTH_INTERVAL=0
+HEALTH_RETRIES=1
+HEALTH_TIMEOUT=2
+HEALTH_OBSERVE_DURATION=60
+HEALTH_OBSERVE_INTERVAL=0
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  fail_count_file="$(tmp_dir)/observe_fail_count"
+  echo 0 > "${fail_count_file}"
+  export MOCK_CURL_FAIL_COUNT_FILE="${fail_count_file}"
+  export MOCK_CURL_FAIL_COUNT=1
+  run health::observe web
+  [ "${status}" -eq 1 ]
+}
+
+@test "health::observe deadline exceeded" {
+  export MOCK_CURL_CODE=200
+  export MOCK_CURL_BODY="ok"
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+HEALTH_URL=http://localhost:8080/healthz
+HEALTH_INTERVAL=1
+HEALTH_RETRIES=1
+HEALTH_TIMEOUT=2
+HEALTH_OBSERVE_DURATION=1
+HEALTH_OBSERVE_INTERVAL=0
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::observe web
+  [ "${status}" -eq 0 ]
+}
+
+@test "health::observe missing URL returns exit 2" {
+  cat > "${CONFIG_DIR}/kawarimi.conf" <<'EOF'
+[TARGET web]
+DRIVER=plain
+EOF
+  export KAWARIMI_CONFIG="${CONFIG_DIR}/kawarimi.conf"
+  run health::observe web
+  [ "${status}" -eq 2 ]
+}

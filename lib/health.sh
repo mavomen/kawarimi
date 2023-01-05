@@ -117,6 +117,62 @@ health::gate() {
   done
 }
 
+# health::_observe_duration <target> — print observation duration in seconds.
+health::_observe_duration() {
+  local target="$1" duration
+  duration="$(config::get "${target}" "HEALTH_OBSERVE_DURATION")"
+  printf '%s' "${duration:-120}"
+}
+
+# health::_observe_interval <target> — print observation interval in seconds.
+health::_observe_interval() {
+  local target="$1" interval
+  interval="$(config::get "${target}" "HEALTH_OBSERVE_INTERVAL")"
+  interval="${interval:-$(health::_interval "${target}")}"
+  printf '%s' "${interval}"
+}
+
+# health::observe <target> — continuous health checks for an observation period.
+#   Early exit on first failure. Exit codes:
+#   0 = all healthy, 1 = any unhealthy, 2 = error/misconfigured, 3 = deadline exceeded.
+health::observe() {
+  local target="$1" duration interval start now check_rc
+
+  duration="$(health::_observe_duration "${target}")"
+  interval="$(health::_observe_interval "${target}")"
+  start="$(date +%s)"
+
+  while true; do
+    now="$(date +%s)"
+    if [[ $((now - start)) -ge "${duration}" ]]; then
+      log::info "target '${target}': observation period complete (${duration}s)"
+      return 0
+    fi
+
+    health::check "${target}"
+    check_rc=$?
+    case "${check_rc}" in
+      0)
+        log::debug "target '${target}': observation check healthy"
+        ;;
+      1)
+        log::warn "target '${target}': observation unhealthy"
+        return 1
+        ;;
+      2|3)
+        log::error "target '${target}': observation error (rc=${check_rc})"
+        return "${check_rc}"
+        ;;
+      *)
+        log::error "target '${target}': observation unexpected rc=${check_rc}"
+        return 2
+        ;;
+    esac
+
+    sleep "${interval}"
+  done
+}
+
 # health::check <target> — perform one health check with retries.
 #   Exit codes: 0 = healthy, 1 = unhealthy, 2 = error/misconfigured.
 health::check() {
