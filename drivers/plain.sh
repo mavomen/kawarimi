@@ -1,14 +1,73 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# drivers/plain.sh — plain-server driver (P3-T1 stub).
-# Implements the six driver::* functions for the plain driver.
+# drivers/plain.sh — plain-server driver.
 # Config keys:
-#   PLAIN_START_COMMAND  command to start a new instance
-#   PLAIN_STOP_COMMAND   command to stop the previous instance
-#   PLAIN_VERSION_COMMAND command to print the active version
-#   NGINX_CONFIG_PATH    path to the nginx upstream config (default: temp dir)
-#   NGINX_UPSTREAM_NAME  name of the nginx upstream block (default: kawarimi_backend)
+#   PLAIN_START_COMMAND    command to start a new instance
+#   PLAIN_STOP_COMMAND     command to stop the previous instance
+#   PLAIN_VERSION_COMMAND  command to print the active version
+#   NGINX_CONFIG_PATH      path to the nginx upstream config
+#                          (default: <tmp>/kawarimi-<target>.upstream.conf)
+#   NGINX_UPSTREAM_NAME    name of the nginx upstream block (default: kawarimi_backend)
+#   PLAIN_OLD_SERVER       old version server address (default: 127.0.0.1:8081)
+#   PLAIN_NEW_SERVER       new version server address (default: 127.0.0.1:8082)
+
+readonly PLAIN_OLD_SERVER_DEFAULT="127.0.0.1:8081"
+readonly PLAIN_NEW_SERVER_DEFAULT="127.0.0.1:8082"
+readonly PLAIN_UPSTREAM_NAME_DEFAULT="kawarimi_backend"
+
+# plain::render_upstream <name> <old_server> <new_server> <old_weight> <new_weight>
+#   Print an nginx upstream block weighting old versus new.
+plain::render_upstream() {
+  local name="$1" old_server="$2" new_server="$3" old_weight="$4" new_weight="$5"
+  cat <<EOF
+# Managed by kawarimi — do not edit.
+upstream ${name} {
+    server ${old_server} weight=${old_weight} max_fails=3 fail_timeout=30s;
+    server ${new_server} weight=${new_weight} max_fails=3 fail_timeout=30s;
+}
+EOF
+}
+
+plain::_config_path() {
+  local target="$1" path
+  path="$(config::get "${target}" "NGINX_CONFIG_PATH")"
+  path="${path:-${TMPDIR:-/tmp}/kawarimi-${target}.upstream.conf}"
+  printf '%s' "${path}"
+}
+
+plain::_upstream_name() {
+  local target="$1" name
+  name="$(config::get "${target}" "NGINX_UPSTREAM_NAME")"
+  name="${name:-${PLAIN_UPSTREAM_NAME_DEFAULT}}"
+  printf '%s' "${name}"
+}
+
+plain::_server() {
+  local target="$1" key="$2" default="$3" value
+  value="$(config::get "${target}" "${key}")"
+  printf '%s' "${value:-${default}}"
+}
+
+# plain::write_upstream <target> <old_weight> <new_weight>
+#   Render the upstream config and write it atomically, keeping the previous
+#   config at <path>.prev for rollback.
+plain::write_upstream() {
+  local target="$1" old_weight="$2" new_weight="$3"
+  local path name old_server new_server content tmp
+  path="$(plain::_config_path "${target}")"
+  name="$(plain::_upstream_name "${target}")"
+  old_server="$(plain::_server "${target}" "PLAIN_OLD_SERVER" "${PLAIN_OLD_SERVER_DEFAULT}")"
+  new_server="$(plain::_server "${target}" "PLAIN_NEW_SERVER" "${PLAIN_NEW_SERVER_DEFAULT}")"
+  content="$(plain::render_upstream "${name}" "${old_server}" "${new_server}" "${old_weight}" "${new_weight}")"
+  mkdir -p "$(dirname "${path}")"
+  if [[ -f "${path}" ]]; then
+    cp "${path}" "${path}.prev"
+  fi
+  tmp="$(mktemp "${path}.tmp.XXXXXX")"
+  printf '%s' "${content}" > "${tmp}"
+  mv "${tmp}" "${path}"
+}
 
 # driver::deploy <target> — deploy new version on target.
 driver::deploy() {
@@ -25,8 +84,14 @@ driver::health() {
 
 # driver::shift_traffic <target> <weight> — shift traffic weight (0-100) to new version.
 driver::shift_traffic() {
-  local target="$1" weight="$2"
+  local target="$1" weight="$2" old_weight
+  if [[ ! "${weight}" =~ ^[0-9]+$ ]] || [[ "${weight}" -lt 0 || "${weight}" -gt 100 ]]; then
+    log::error "target '${target}': invalid weight '${weight}' (must be 0-100)"
+    return 2
+  fi
+  old_weight=$((100 - weight))
   log::info "target '${target}': plain driver shift_traffic weight=${weight}"
+  plain::write_upstream "${target}" "${old_weight}" "${weight}"
   return 0
 }
 

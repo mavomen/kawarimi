@@ -16,6 +16,8 @@ setup() {
   load_helpers
   export KAWARIMI_WEB_HEALTH_URL=http://example.com/healthz
   export MOCK_CURL_CODE=200
+  # Point the nginx config path at a temp file the tests control.
+  export KAWARIMI_WEB_NGINX_CONFIG_PATH="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
 }
 
 copy_plain() {
@@ -98,4 +100,56 @@ EOF
   export MOCK_CURL_CODE=200
   run driver::health web
   [ "${status}" -eq 0 ]
+}
+
+@test "plain::render_upstream renders weights at 0/5/25/50/100" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  for weight in 0 5 25 50 100; do
+    old_weight=$((100 - weight))
+    out="$(plain::render_upstream kawarimi_backend 127.0.0.1:8081 127.0.0.1:8082 "${old_weight}" "${weight}")"
+    assert_contains "${out}" "server 127.0.0.1:8081 weight=${old_weight}"
+    assert_contains "${out}" "server 127.0.0.1:8082 weight=${weight}"
+  done
+}
+
+@test "plain::write_upstream writes config atomically" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  local path="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
+  plain::write_upstream web 100 0
+  [ -f "${path}" ]
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 weight=0"
+}
+
+@test "plain::write_upstream keeps previous config for rollback" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  local path="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
+  plain::write_upstream web 100 0
+  printf 'previous config' > "${path}"
+  plain::write_upstream web 0 100
+  [ -f "${path}.prev" ]
+  [ "$(cat "${path}.prev")" = "previous config" ]
+}
+
+@test "driver::shift_traffic writes config with new weight" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::shift_traffic web 25
+  [ "${status}" -eq 0 ]
+  local path="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 weight=25"
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8081 weight=75"
+}
+
+@test "driver::shift_traffic rejects invalid weight" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::shift_traffic web 150
+  [ "${status}" -eq 2 ]
+  run driver::shift_traffic web -1
+  [ "${status}" -eq 2 ]
+  run driver::shift_traffic web abc
+  [ "${status}" -eq 2 ]
 }
