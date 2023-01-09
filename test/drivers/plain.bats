@@ -1,0 +1,101 @@
+#!/usr/bin/env bats
+
+load '../helpers.bash'
+
+load '../../lib/log.sh'
+load '../../lib/driver.sh'
+
+setup() {
+  export KAWARIMI_LOG_LEVEL=error
+  export KAWARIMI_DRIVERS_DIR="${BATS_TEST_TMPDIR}/drivers"
+  mkdir -p "${KAWARIMI_DRIVERS_DIR}"
+  # Resolve repo root from this test file's location (test/drivers/plain.bats).
+  REPO_ROOT="$(cd "$(dirname "${BATS_TEST_FILENAME}")/../.." && pwd)"
+  export REPO_ROOT
+  # Make mock curl available and configure a health URL.
+  load_helpers
+  export KAWARIMI_WEB_HEALTH_URL=http://example.com/healthz
+  export MOCK_CURL_CODE=200
+}
+
+copy_plain() {
+  cp "${REPO_ROOT}/drivers/plain.sh" "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+}
+
+@test "driver::load plain loads all six functions" {
+  copy_plain
+  run driver::load plain
+  [ "${status}" -eq 0 ]
+}
+
+@test "driver::load missing function exits 2" {
+  cat > "${KAWARIMI_DRIVERS_DIR}/broken.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+driver::deploy() { return 0; }
+driver::health() { return 0; }
+driver::shift_traffic() { return 0; }
+driver::finalize() { return 0; }
+driver::rollback() { return 0; }
+EOF
+  run driver::load broken
+  [ "${status}" -eq 2 ]
+}
+
+@test "driver::load missing driver file exits 2" {
+  run driver::load does_not_exist
+  [ "${status}" -eq 2 ]
+}
+
+@test "drivers/plain.sh defines all six functions" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  for func in driver::deploy driver::health driver::shift_traffic \
+      driver::finalize driver::rollback driver::current_version; do
+    declare -f "${func}" >/dev/null
+  done
+}
+
+@test "driver::deploy returns 0" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::deploy web
+  [ "${status}" -eq 0 ]
+}
+
+@test "driver::shift_traffic returns 0" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::shift_traffic web 50
+  [ "${status}" -eq 0 ]
+}
+
+@test "driver::finalize returns 0" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::finalize web
+  [ "${status}" -eq 0 ]
+}
+
+@test "driver::rollback returns 0" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::rollback web
+  [ "${status}" -eq 0 ]
+}
+
+@test "driver::current_version prints a version" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::current_version web
+  [ "${status}" -eq 0 ]
+  [ -n "${output}" ]
+}
+
+@test "driver::health delegates to health::check" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  export MOCK_CURL_CODE=200
+  run driver::health web
+  [ "${status}" -eq 0 ]
+}

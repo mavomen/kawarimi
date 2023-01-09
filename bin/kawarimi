@@ -35,6 +35,8 @@ source "${SCRIPT_DIR}/../lib/config.sh"
 source "${SCRIPT_DIR}/../lib/state.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/trap.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/driver.sh"
 
 # Install central trap for EXIT/INT/TERM (rollback hook framework).
 trap::install
