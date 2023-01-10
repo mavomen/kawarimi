@@ -112,8 +112,16 @@ EOF
   for weight in 0 5 25 50 100; do
     old_weight=$((100 - weight))
     out="$(plain::render_upstream kawarimi_backend 127.0.0.1:8081 127.0.0.1:8082 "${old_weight}" "${weight}")"
-    assert_contains "${out}" "server 127.0.0.1:8081 weight=${old_weight}"
-    assert_contains "${out}" "server 127.0.0.1:8082 weight=${weight}"
+    if [[ "${old_weight}" -eq 0 ]]; then
+      assert_contains "${out}" "server 127.0.0.1:8081 down"
+    else
+      assert_contains "${out}" "server 127.0.0.1:8081 weight=${old_weight}"
+    fi
+    if [[ "${weight}" -eq 0 ]]; then
+      assert_contains "${out}" "server 127.0.0.1:8082 down"
+    else
+      assert_contains "${out}" "server 127.0.0.1:8082 weight=${weight}"
+    fi
   done
 }
 
@@ -123,7 +131,7 @@ EOF
   local path="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
   plain::write_upstream web 100 0
   [ -f "${path}" ]
-  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 weight=0"
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 down"
 }
 
 @test "plain::write_upstream keeps previous config for rollback" {
@@ -177,7 +185,7 @@ EOF
   plain::write_upstream web 0 100
   run plain::reload_nginx web
   [ "${status}" -eq 1 ]
-  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 weight=0"
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 down"
   [ ! -s "${MOCK_NGINX_RELOAD_CALLS_FILE}" ]
 }
 
@@ -190,7 +198,7 @@ EOF
   plain::write_upstream web 100 0
   run driver::shift_traffic web 50
   [ "${status}" -ne 0 ]
-  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 weight=0"
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 down"
   [ ! -s "${MOCK_NGINX_RELOAD_CALLS_FILE}" ]
 }
 

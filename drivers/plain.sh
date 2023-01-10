@@ -20,11 +20,22 @@ readonly PLAIN_UPSTREAM_NAME_DEFAULT="kawarimi_backend"
 #   Print an nginx upstream block weighting old versus new.
 plain::render_upstream() {
   local name="$1" old_server="$2" new_server="$3" old_weight="$4" new_weight="$5"
+  local old_mod new_mod
+  if [[ "${old_weight}" -eq 0 ]]; then
+    old_mod="down"
+  else
+    old_mod="weight=${old_weight} max_fails=3 fail_timeout=30s"
+  fi
+  if [[ "${new_weight}" -eq 0 ]]; then
+    new_mod="down"
+  else
+    new_mod="weight=${new_weight} max_fails=3 fail_timeout=30s"
+  fi
   cat <<EOF
 # Managed by kawarimi — do not edit.
 upstream ${name} {
-    server ${old_server} weight=${old_weight} max_fails=3 fail_timeout=30s;
-    server ${new_server} weight=${new_weight} max_fails=3 fail_timeout=30s;
+    server ${old_server} ${old_mod};
+    server ${new_server} ${new_mod};
 }
 EOF
 }
