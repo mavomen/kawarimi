@@ -89,8 +89,20 @@ plain::reload_nginx() {
 
 # driver::deploy <target> — deploy new version on target.
 driver::deploy() {
-  local target="$1"
-  log::info "target '${target}': plain driver deploy"
+  local target="$1" start_cmd version_cmd new_version
+  start_cmd="$(config::get "${target}" "PLAIN_START_COMMAND")"
+  if [[ -n "${start_cmd}" ]]; then
+    log::info "target '${target}': starting new instance"
+    eval "${start_cmd}"
+  fi
+  version_cmd="$(config::get "${target}" "PLAIN_VERSION_COMMAND")"
+  if [[ -n "${version_cmd}" ]]; then
+    new_version="$(eval "${version_cmd}")"
+  else
+    new_version="unknown"
+  fi
+  state::set "${target}" "new_version" "${new_version}"
+  log::info "target '${target}': deployed version ${new_version}"
   return 0
 }
 
@@ -121,7 +133,8 @@ driver::shift_traffic() {
 # driver::finalize <target> — mark deployment complete.
 driver::finalize() {
   local target="$1"
-  log::info "target '${target}': plain driver finalize"
+  state::phase "${target}" "promoted"
+  log::info "target '${target}': deployment finalized"
   return 0
 }
 
@@ -134,11 +147,15 @@ driver::rollback() {
 
 # driver::current_version <target> — print currently active version.
 driver::current_version() {
-  local target="$1"
-  local version
-  version="$(config::get "${target}" "PLAIN_VERSION_COMMAND")"
+  local target="$1" version version_cmd
+  version="$(state::get "${target}" "new_version" 2>/dev/null || printf '')"
   if [[ -z "${version}" ]]; then
-    version="unknown"
+    version_cmd="$(config::get "${target}" "PLAIN_VERSION_COMMAND")"
+    if [[ -n "${version_cmd}" ]]; then
+      version="$(eval "${version_cmd}")"
+    else
+      version="unknown"
+    fi
   fi
   printf '%s\n' "${version}"
   return 0
