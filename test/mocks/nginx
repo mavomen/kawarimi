@@ -1,3 +1,26 @@
 #!/usr/bin/env bash
-# Mock nginx — prints nothing, exits 0. Tests never touch a real nginx.
-exit 0
+set -euo pipefail
+
+# Mock nginx — validates and reloads without touching a real nginx.
+# Tests never touch a real nginx.
+# Env overrides:
+#   MOCK_NGINX_TEST_FAIL          if "1", `nginx -t` exits non-zero
+#   MOCK_NGINX_RELOAD_CALLS_FILE  file to append "reload" per reload call
+
+case "${1:-}" in
+  -t|-T|--test)
+    if [[ "${MOCK_NGINX_TEST_FAIL:-0}" == "1" ]]; then
+      exit 1
+    fi
+    exit 0
+    ;;
+  -s)
+    if [[ "${2:-}" == "reload" && -n "${MOCK_NGINX_RELOAD_CALLS_FILE:-}" ]]; then
+      printf 'reload\n' >> "${MOCK_NGINX_RELOAD_CALLS_FILE}"
+    fi
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac

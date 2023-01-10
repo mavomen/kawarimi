@@ -69,6 +69,24 @@ plain::write_upstream() {
   mv "${tmp}" "${path}"
 }
 
+# plain::reload_nginx <target>
+#   Validate the rendered config with `nginx -t` and gracefully reload.
+#   If validation fails, revert to the previous config and return non-zero.
+plain::reload_nginx() {
+  local target="$1" path
+  path="$(plain::_config_path "${target}")"
+  if ! nginx -t >/dev/null 2>&1; then
+    log::error "target '${target}': nginx -t validation failed, reverting config"
+    if [[ -f "${path}.prev" ]]; then
+      mv "${path}.prev" "${path}"
+    fi
+    return 1
+  fi
+  nginx -s reload >/dev/null 2>&1
+  log::info "target '${target}': nginx reloaded"
+  return 0
+}
+
 # driver::deploy <target> — deploy new version on target.
 driver::deploy() {
   local target="$1"
@@ -92,6 +110,11 @@ driver::shift_traffic() {
   old_weight=$((100 - weight))
   log::info "target '${target}': plain driver shift_traffic weight=${weight}"
   plain::write_upstream "${target}" "${old_weight}" "${weight}"
+  plain::reload_nginx "${target}"
+  local reload_rc="$?"
+  if [[ "${reload_rc}" -ne 0 ]]; then
+    return 1
+  fi
   return 0
 }
 
