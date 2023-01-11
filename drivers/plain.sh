@@ -20,11 +20,22 @@ readonly PLAIN_UPSTREAM_NAME_DEFAULT="kawarimi_backend"
 #   Print an nginx upstream block weighting old versus new.
 plain::render_upstream() {
   local name="$1" old_server="$2" new_server="$3" old_weight="$4" new_weight="$5"
+  local old_mod new_mod
+  if [[ "${old_weight}" -eq 0 ]]; then
+    old_mod="down"
+  else
+    old_mod="weight=${old_weight} max_fails=3 fail_timeout=30s"
+  fi
+  if [[ "${new_weight}" -eq 0 ]]; then
+    new_mod="down"
+  else
+    new_mod="weight=${new_weight} max_fails=3 fail_timeout=30s"
+  fi
   cat <<EOF
 # Managed by kawarimi — do not edit.
 upstream ${name} {
-    server ${old_server} weight=${old_weight} max_fails=3 fail_timeout=30s;
-    server ${new_server} weight=${new_weight} max_fails=3 fail_timeout=30s;
+    server ${old_server} ${old_mod};
+    server ${new_server} ${new_mod};
 }
 EOF
 }
@@ -89,8 +100,20 @@ plain::reload_nginx() {
 
 # driver::deploy <target> — deploy new version on target.
 driver::deploy() {
-  local target="$1"
-  log::info "target '${target}': plain driver deploy"
+  local target="$1" start_cmd version_cmd new_version
+  start_cmd="$(config::get "${target}" "PLAIN_START_COMMAND")"
+  if [[ -n "${start_cmd}" ]]; then
+    log::info "target '${target}': starting new instance"
+    eval "${start_cmd}"
+  fi
+  version_cmd="$(config::get "${target}" "PLAIN_VERSION_COMMAND")"
+  if [[ -n "${version_cmd}" ]]; then
+    new_version="$(eval "${version_cmd}")"
+  else
+    new_version="unknown"
+  fi
+  state::set "${target}" "new_version" "${new_version}"
+  log::info "target '${target}': deployed version ${new_version}"
   return 0
 }
 
@@ -121,7 +144,8 @@ driver::shift_traffic() {
 # driver::finalize <target> — mark deployment complete.
 driver::finalize() {
   local target="$1"
-  log::info "target '${target}': plain driver finalize"
+  state::phase "${target}" "promoted"
+  log::info "target '${target}': deployment finalized"
   return 0
 }
 
@@ -134,11 +158,15 @@ driver::rollback() {
 
 # driver::current_version <target> — print currently active version.
 driver::current_version() {
-  local target="$1"
-  local version
-  version="$(config::get "${target}" "PLAIN_VERSION_COMMAND")"
+  local target="$1" version version_cmd
+  version="$(state::get "${target}" "new_version" 2>/dev/null || printf '')"
   if [[ -z "${version}" ]]; then
-    version="unknown"
+    version_cmd="$(config::get "${target}" "PLAIN_VERSION_COMMAND")"
+    if [[ -n "${version_cmd}" ]]; then
+      version="$(eval "${version_cmd}")"
+    else
+      version="unknown"
+    fi
   fi
   printf '%s\n' "${version}"
   return 0

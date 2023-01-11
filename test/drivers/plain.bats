@@ -2,8 +2,8 @@
 
 load '../helpers.bash'
 
-load '../../lib/log.sh'
 load '../../lib/driver.sh'
+load '../../lib/state.sh'
 
 setup() {
   export KAWARIMI_LOG_LEVEL=error
@@ -18,6 +18,10 @@ setup() {
   export MOCK_CURL_CODE=200
   # Point the nginx config path at a temp file the tests control.
   export KAWARIMI_WEB_NGINX_CONFIG_PATH="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
+  export MOCK_NGINX_RELOAD_CALLS_FILE="${BATS_TEST_TMPDIR}/nginx-reload-calls"
+  : > "${MOCK_NGINX_RELOAD_CALLS_FILE}"
+  # Use a temp state dir so driver::deploy/finalize write to temp state.
+  export KAWARIMI_STATE_DIR="${BATS_TEST_TMPDIR}/state"
 }
 
 copy_plain() {
@@ -108,8 +112,16 @@ EOF
   for weight in 0 5 25 50 100; do
     old_weight=$((100 - weight))
     out="$(plain::render_upstream kawarimi_backend 127.0.0.1:8081 127.0.0.1:8082 "${old_weight}" "${weight}")"
-    assert_contains "${out}" "server 127.0.0.1:8081 weight=${old_weight}"
-    assert_contains "${out}" "server 127.0.0.1:8082 weight=${weight}"
+    if [[ "${old_weight}" -eq 0 ]]; then
+      assert_contains "${out}" "server 127.0.0.1:8081 down"
+    else
+      assert_contains "${out}" "server 127.0.0.1:8081 weight=${old_weight}"
+    fi
+    if [[ "${weight}" -eq 0 ]]; then
+      assert_contains "${out}" "server 127.0.0.1:8082 down"
+    else
+      assert_contains "${out}" "server 127.0.0.1:8082 weight=${weight}"
+    fi
   done
 }
 
@@ -119,7 +131,7 @@ EOF
   local path="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
   plain::write_upstream web 100 0
   [ -f "${path}" ]
-  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 weight=0"
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 down"
 }
 
 @test "plain::write_upstream keeps previous config for rollback" {
@@ -152,4 +164,79 @@ EOF
   [ "${status}" -eq 2 ]
   run driver::shift_traffic web abc
   [ "${status}" -eq 2 ]
+}
+
+@test "plain::reload_nginx reloads on valid config" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  : > "${MOCK_NGINX_RELOAD_CALLS_FILE}"
+  run plain::reload_nginx web
+  [ "${status}" -eq 0 ]
+  [ -s "${MOCK_NGINX_RELOAD_CALLS_FILE}" ]
+}
+
+@test "plain::reload_nginx reverts config and does not reload on failed validation" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  export MOCK_NGINX_TEST_FAIL=1
+  : > "${MOCK_NGINX_RELOAD_CALLS_FILE}"
+  local path="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
+  plain::write_upstream web 100 0
+  plain::write_upstream web 0 100
+  run plain::reload_nginx web
+  [ "${status}" -eq 1 ]
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 down"
+  [ ! -s "${MOCK_NGINX_RELOAD_CALLS_FILE}" ]
+}
+
+@test "driver::shift_traffic reverts and does not reload on failed validation" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  export MOCK_NGINX_TEST_FAIL=1
+  : > "${MOCK_NGINX_RELOAD_CALLS_FILE}"
+  local path="${KAWARIMI_DRIVERS_DIR}/web.upstream.conf"
+  plain::write_upstream web 100 0
+  run driver::shift_traffic web 50
+  [ "${status}" -ne 0 ]
+  assert_contains "$(cat "${path}")" "server 127.0.0.1:8082 down"
+  [ ! -s "${MOCK_NGINX_RELOAD_CALLS_FILE}" ]
+}
+
+@test "driver::deploy starts instance and records version" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  export KAWARIMI_WEB_PLAIN_START_COMMAND='echo started'
+  export KAWARIMI_WEB_PLAIN_VERSION_COMMAND='echo 1.2.3'
+  run driver::deploy web
+  [ "${status}" -eq 0 ]
+  version="$(state::get web new_version)"
+  [ "${version}" = "1.2.3" ]
+}
+
+@test "driver::current_version prints recorded version" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  export KAWARIMI_WEB_PLAIN_VERSION_COMMAND='echo 1.2.3'
+  state::set web new_version 1.2.3
+  run driver::current_version web
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "1.2.3" ]
+}
+
+@test "driver::current_version falls back to version command" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  export KAWARIMI_WEB_PLAIN_VERSION_COMMAND='echo 2.0.0'
+  run driver::current_version web
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "2.0.0" ]
+}
+
+@test "driver::finalize sets promoted phase" {
+  copy_plain
+  source "${KAWARIMI_DRIVERS_DIR}/plain.sh"
+  run driver::finalize web
+  [ "${status}" -eq 0 ]
+  phase="$(state::get web phase)"
+  [ "${phase}" = "promoted" ]
 }
