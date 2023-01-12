@@ -60,11 +60,29 @@ plain::_server() {
   printf '%s' "${value:-${default}}"
 }
 
+# plain::_dry_run <target> <action> — log a planned dry-run action and return 0
+#   if KAWARIMI_DRY_RUN is set, otherwise return 1 to continue execution.
+plain::_dry_run() {
+  local target="$1" action="$2"
+  if [[ "${KAWARIMI_DRY_RUN:-0}" == "1" ]]; then
+    log::info "target '${target}': [dry-run] would ${action}"
+    return 0
+  fi
+  return 1
+}
+
 # plain::write_upstream <target> <old_weight> <new_weight>
 #   Render the upstream config and write it atomically, keeping the previous
 #   config at <path>.prev for rollback.
 plain::write_upstream() {
   local target="$1" old_weight="$2" new_weight="$3"
+  set +e
+  plain::_dry_run "${target}" "write upstream config (old=${old_weight} new=${new_weight})"
+  local dry_rc="$?"
+  set -e
+  if [[ "${dry_rc}" -eq 0 ]]; then
+    return 0
+  fi
   local path name old_server new_server content tmp
   path="$(plain::_config_path "${target}")"
   name="$(plain::_upstream_name "${target}")"
@@ -85,6 +103,13 @@ plain::write_upstream() {
 #   If validation fails, revert to the previous config and return non-zero.
 plain::reload_nginx() {
   local target="$1" path
+  set +e
+  plain::_dry_run "${target}" "reload nginx"
+  local dry_rc="$?"
+  set -e
+  if [[ "${dry_rc}" -eq 0 ]]; then
+    return 0
+  fi
   path="$(plain::_config_path "${target}")"
   if ! nginx -t >/dev/null 2>&1; then
     log::error "target '${target}': nginx -t validation failed, reverting config"
@@ -101,6 +126,13 @@ plain::reload_nginx() {
 # driver::deploy <target> — deploy new version on target.
 driver::deploy() {
   local target="$1" start_cmd version_cmd new_version
+  set +e
+  plain::_dry_run "${target}" "deploy new version"
+  local dry_rc="$?"
+  set -e
+  if [[ "${dry_rc}" -eq 0 ]]; then
+    return 0
+  fi
   start_cmd="$(config::get "${target}" "PLAIN_START_COMMAND")"
   if [[ -n "${start_cmd}" ]]; then
     log::info "target '${target}': starting new instance"
@@ -120,6 +152,13 @@ driver::deploy() {
 # driver::health <target> — run health check (delegates to health::check).
 driver::health() {
   local target="$1"
+  set +e
+  plain::_dry_run "${target}" "health check"
+  local dry_rc="$?"
+  set -e
+  if [[ "${dry_rc}" -eq 0 ]]; then
+    return 0
+  fi
   health::check "${target}"
 }
 
@@ -131,6 +170,13 @@ driver::shift_traffic() {
     return 2
   fi
   old_weight=$((100 - weight))
+  set +e
+  plain::_dry_run "${target}" "shift traffic weight=${weight}"
+  local dry_rc="$?"
+  set -e
+  if [[ "${dry_rc}" -eq 0 ]]; then
+    return 0
+  fi
   log::info "target '${target}': plain driver shift_traffic weight=${weight}"
   plain::write_upstream "${target}" "${old_weight}" "${weight}"
   plain::reload_nginx "${target}"
@@ -144,6 +190,13 @@ driver::shift_traffic() {
 # driver::finalize <target> — mark deployment complete.
 driver::finalize() {
   local target="$1"
+  set +e
+  plain::_dry_run "${target}" "finalize deployment"
+  local dry_rc="$?"
+  set -e
+  if [[ "${dry_rc}" -eq 0 ]]; then
+    return 0
+  fi
   state::phase "${target}" "promoted"
   log::info "target '${target}': deployment finalized"
   return 0
@@ -152,7 +205,15 @@ driver::finalize() {
 # driver::rollback <target> — restore previous version.
 driver::rollback() {
   local target="$1"
-  log::info "target '${target}': plain driver rollback"
+  set +e
+  plain::_dry_run "${target}" "rollback traffic to previous version"
+  local dry_rc="$?"
+  set -e
+  if [[ "${dry_rc}" -eq 0 ]]; then
+    return 0
+  fi
+  log::info "target '${target}': rolling back traffic to previous version"
+  driver::shift_traffic "${target}" 0
   return 0
 }
 

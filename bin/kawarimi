@@ -37,6 +37,8 @@ source "${SCRIPT_DIR}/../lib/state.sh"
 source "${SCRIPT_DIR}/../lib/trap.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/driver.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/strategy.sh"
 
 # Install central trap for EXIT/INT/TERM (rollback hook framework).
 trap::install
@@ -49,8 +51,8 @@ Usage: kawarimi <command> [options]
 Commands:
   deploy   --strategy <bluegreen|canary> --version  [--target <name>] [--dry-run]
   promote  [--target <name>]
-  rollback [--target <name>]
-  status   [--target <name>] [--json]
+  rollback --strategy <bluegreen|canary> --target <name>
+  status   --target <name> [--json]
   compare  [--target <name>]
   config   validate
 
@@ -59,6 +61,8 @@ Options:
   --version, -V   Show version
   --dry-run       Print planned actions without executing
   --target <name> Target name for the deployment
+  --strategy <name> Deployment strategy (bluegreen|canary)
+  --json          Machine-readable JSON output
 
 Exit codes:
   0 success
@@ -165,6 +169,25 @@ cli::parse_args() {
         log::info "dry-run mode enabled"
         shift
         ;;
+      --strategy)
+        if [[ $# -lt 2 ]]; then
+          log::error "--strategy requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        # shellcheck disable=SC2034
+        KAWARIMI_STRATEGY="$2"
+        shift 2
+        ;;
+      --strategy=*)
+        # shellcheck disable=SC2034
+        KAWARIMI_STRATEGY="${1#--strategy=}"
+        shift
+        ;;
+      --json)
+        # shellcheck disable=SC2034
+        KAWARIMI_JSON=1
+        shift
+        ;;
       --target)
         if [[ $# -lt 2 ]]; then
           log::error "--target requires a value"
@@ -220,9 +243,46 @@ cli::dispatch() {
 
 # Subcommand stubs (print help, exit 0).
 cli::cmd_deploy() {
-  log::info "deploy: not yet implemented"
-  cli::subcommand_help deploy
-  exit "${EXIT_OK}"
+  local target strategy version remaining=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --version)
+        if [[ $# -lt 2 ]]; then
+          log::error "--version requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        version="$2"
+        shift 2
+        ;;
+      --version=*)
+        version="${1#--version=}"
+        shift
+        ;;
+      *)
+        remaining+=("$1")
+        shift
+        ;;
+    esac
+  done
+  target="${KAWARIMI_TARGET:-}"
+  strategy="${KAWARIMI_STRATEGY:-}"
+  if [[ -z "${target}" ]]; then
+    log::error "deploy: --target is required"
+    exit "${EXIT_USAGE}"
+  fi
+  if [[ -z "${strategy}" ]]; then
+    log::error "deploy: --strategy is required"
+    exit "${EXIT_USAGE}"
+  fi
+  if [[ -z "${version}" ]]; then
+    log::error "deploy: --version is required"
+    exit "${EXIT_USAGE}"
+  fi
+  if ! config::validate; then
+    exit "${EXIT_USAGE}"
+  fi
+  strategy::load "${strategy}"
+  strategy::deploy "${target}" "${version}"
 }
 
 cli::cmd_promote() {
@@ -232,15 +292,99 @@ cli::cmd_promote() {
 }
 
 cli::cmd_rollback() {
-  log::info "rollback: not yet implemented"
-  cli::subcommand_help rollback
-  exit "${EXIT_OK}"
+  local target="${KAWARIMI_TARGET:-}" remaining=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --target)
+        if [[ $# -lt 2 ]]; then
+          log::error "--target requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        target="$2"
+        shift 2
+        ;;
+      --target=*)
+        target="${1#--target=}"
+        shift
+        ;;
+      *)
+        remaining+=("$1")
+        shift
+        ;;
+    esac
+  done
+  if [[ -z "${target}" ]]; then
+    log::error "rollback: --target is required"
+    exit "${EXIT_USAGE}"
+  fi
+  strategy="${KAWARIMI_STRATEGY:-}"
+  if [[ -z "${strategy}" ]]; then
+    log::error "rollback: --strategy is required"
+    exit "${EXIT_USAGE}"
+  fi
+  if ! config::validate; then
+    exit "${EXIT_USAGE}"
+  fi
+  strategy::load "${strategy}"
+  if ! strategy::rollback "${target}"; then
+    exit "${EXIT_ROLLBACK_FAILED}"
+  fi
 }
 
 cli::cmd_status() {
-  log::info "status: not yet implemented"
-  cli::subcommand_help status
-  exit "${EXIT_OK}"
+  local target="${KAWARIMI_TARGET:-}" remaining=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --target)
+        if [[ $# -lt 2 ]]; then
+          log::error "--target requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        target="$2"
+        shift 2
+        ;;
+      --target=*)
+        target="${1#--target=}"
+        shift
+        ;;
+      *)
+        remaining+=("$1")
+        shift
+        ;;
+    esac
+  done
+  if [[ -z "${target}" ]]; then
+    log::error "status: --target is required"
+    exit "${EXIT_USAGE}"
+  fi
+  local path phase previous new_version weights old_weight new_weight
+  path="$(state::path "${target}")"
+  if [[ ! -f "${path}" ]]; then
+    log::error "target '${target}': no deployment state found"
+    exit "${EXIT_USAGE}"
+  fi
+  phase="$(state::get "${target}" "phase")"
+  previous="$(state::get "${target}" "previous_version")"
+  new_version="$(state::get "${target}" "new_version")"
+  weights="$(state::get "${target}" "weights")"
+  old_weight="$(printf '%s' "${weights}" | jq -r '.old // empty')"
+  new_weight="$(printf '%s' "${weights}" | jq -r '.new // empty')"
+  if [[ "${KAWARIMI_JSON:-0}" == "1" ]]; then
+    jq -n \
+      --arg target "${target}" \
+      --arg phase "${phase}" \
+      --arg previous_version "${previous}" \
+      --arg new_version "${new_version}" \
+      --argjson old_weight "${old_weight:-0}" \
+      --argjson new_weight "${new_weight:-0}" \
+      '{target: $target, phase: $phase, previous_version: $previous_version, new_version: $new_version, weights: {old: $old_weight, new: $new_weight}}'
+  else
+    printf 'target: %s\n' "${target}"
+    printf 'phase: %s\n' "${phase}"
+    printf 'previous_version: %s\n' "${previous}"
+    printf 'new_version: %s\n' "${new_version}"
+    printf 'weights: old=%s new=%s\n' "${old_weight:-0}" "${new_weight:-0}"
+  fi
 }
 
 cli::cmd_compare() {
