@@ -39,6 +39,8 @@ source "${SCRIPT_DIR}/../lib/trap.sh"
 source "${SCRIPT_DIR}/../lib/driver.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/strategy.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/metrics.sh"
 
 # Install central trap for EXIT/INT/TERM (rollback hook framework).
 trap::install
@@ -50,10 +52,10 @@ Usage: kawarimi <command> [options]
 
 Commands:
   deploy   --strategy <bluegreen|canary> --version  [--target <name>] [--dry-run]
-  promote  [--target <name>]
+  promote  --strategy <bluegreen|canary> --target <name>
   rollback --strategy <bluegreen|canary> --target <name>
   status   --target <name> [--json]
-  compare  [--target <name>]
+  compare  --target <name> [--json]
   config   validate
 
 Options:
@@ -281,14 +283,110 @@ cli::cmd_deploy() {
   if ! config::validate; then
     exit "${EXIT_USAGE}"
   fi
+  driver="$(config::get "${target}" "DRIVER")"
+  driver::load "${driver}"
   strategy::load "${strategy}"
   strategy::deploy "${target}" "${version}"
 }
 
 cli::cmd_promote() {
-  log::info "promote: not yet implemented"
-  cli::subcommand_help promote
-  exit "${EXIT_OK}"
+  local target="${KAWARIMI_TARGET:-}" strategy="${KAWARIMI_STRATEGY:-}" remaining=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --target)
+        if [[ $# -lt 2 ]]; then
+          log::error "--target requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        target="$2"
+        shift 2
+        ;;
+      --target=*)
+        target="${1#--target=}"
+        shift
+        ;;
+      --strategy)
+        if [[ $# -lt 2 ]]; then
+          log::error "--strategy requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        strategy="$2"
+        shift 2
+        ;;
+      --strategy=*)
+        strategy="${1#--strategy=}"
+        shift
+        ;;
+      *)
+        remaining+=("$1")
+        shift
+        ;;
+    esac
+  done
+  if [[ -z "${target}" ]]; then
+    log::error "promote: --target is required"
+    exit "${EXIT_USAGE}"
+  fi
+  if [[ -z "${strategy}" ]]; then
+    log::error "promote: --strategy is required"
+    exit "${EXIT_USAGE}"
+  fi
+  if ! config::validate; then
+    exit "${EXIT_USAGE}"
+  fi
+  driver="$(config::get "${target}" "DRIVER")"
+  driver::load "${driver}"
+  strategy::load "${strategy}"
+
+  local path phase steps current_index weight hold_seconds step_index new_version
+  path="$(state::path "${target}")"
+  if [[ ! -f "${path}" ]]; then
+    log::error "target '${target}': no deployment state found"
+    exit "${EXIT_USAGE}"
+  fi
+  phase="$(state::get "${target}" "phase")"
+
+  case "${phase}" in
+    promoted)
+      log::info "target '${target}': already promoted"
+      return 0
+      ;;
+    rolled_back|failed)
+      log::error "target '${target}': cannot promote, phase is '${phase}'"
+      exit "${EXIT_USAGE}"
+      ;;
+    *)
+      # canary_step, verifying, observing — valid phases to promote from
+      ;;
+  esac
+
+  steps="$(state::get "${target}" "steps")"
+  current_index="$(state::get "${target}" "current_step_index" 2>/dev/null || printf '-1')"
+  hold_seconds="$(config::get "${target}" "CANARY_HOLD_SECONDS")"
+
+  # Process all remaining canary steps
+  step_index="${current_index}"
+  for weight in ${steps}; do
+    step_index=$((step_index + 1))
+    if [[ "${step_index}" -le "${current_index}" ]]; then
+      continue
+    fi
+    log::info "target '${target}': promoting canary to step ${step_index}: weight ${weight}"
+    driver::shift_traffic "${target}" "${weight}"
+    state::set "${target}" "current_step_index" "${step_index}"
+    sleep "${hold_seconds}"
+    health::gate "${target}"
+  done
+
+  state::phase "${target}" "observing"
+  log::info "target '${target}': observing new version"
+  health::observe "${target}"
+
+  new_version="$(state::get "${target}" "new_version")"
+  state::phase "${target}" "promoted"
+  driver::finalize "${target}"
+  log::info "target '${target}': canary promoted to version ${new_version}"
+  return 0
 }
 
 cli::cmd_rollback() {
@@ -388,9 +486,71 @@ cli::cmd_status() {
 }
 
 cli::cmd_compare() {
-  log::info "compare: not yet implemented"
-  cli::subcommand_help compare
-  exit "${EXIT_OK}"
+  local target="${KAWARIMI_TARGET:-}" remaining=() json=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --target)
+        if [[ $# -lt 2 ]]; then
+          log::error "--target requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        target="$2"
+        shift 2
+        ;;
+      --target=*)
+        target="${1#--target=}"
+        shift
+        ;;
+      --json)
+        json=1
+        shift
+        ;;
+      *)
+        remaining+=("$1")
+        shift
+        ;;
+    esac
+  done
+  if [[ -z "${target}" ]]; then
+    log::error "compare: --target is required"
+    exit "${EXIT_USAGE}"
+  fi
+  local path phase previous new_version
+  path="$(state::path "${target}")"
+  if [[ ! -f "${path}" ]]; then
+    log::error "target '${target}': no deployment state found"
+    exit "${EXIT_USAGE}"
+  fi
+  phase="$(state::get "${target}" "phase")"
+  previous="$(state::get "${target}" "previous_version")"
+  new_version="$(state::get "${target}" "new_version")"
+
+  local old_err new_err old_p95 new_p95
+  old_err="$(metrics::error_rate "${previous}" 2>/dev/null || printf '0')"
+  new_err="$(metrics::error_rate "${new_version}" 2>/dev/null || printf '0')"
+  old_p95="$(metrics::p95_latency "${previous}" 2>/dev/null || printf '0')"
+  new_p95="$(metrics::p95_latency "${new_version}" 2>/dev/null || printf '0')"
+
+  if [[ "${json}" == "1" ]]; then
+    jq -n \
+      --arg target "${target}" \
+      --arg phase "${phase}" \
+      --arg previous_version "${previous}" \
+      --arg new_version "${new_version}" \
+      --arg old_err "${old_err}" \
+      --arg new_err "${new_err}" \
+      --arg old_p95 "${old_p95}" \
+      --arg new_p95 "${new_p95}" \
+      '{target: $target, phase: $phase, previous_version: $previous_version, new_version: $new_version,
+        metrics: {previous: {error_rate: $old_err, p95_latency: $old_p95},
+                   current: {error_rate: $new_err, p95_latency: $new_p95}}}'
+  else
+    printf 'Target: %s\n' "${target}"
+    printf 'Phase: %s\n' "${phase}"
+    printf '%-20s %-15s %-15s\n' "Version" "Error Rate" "P95 Latency"
+    printf '%-20s %-15s %-15s\n' "${previous}" "${old_err}%" "${old_p95}ms"
+    printf '%-20s %-15s %-15s\n' "${new_version}" "${new_err}%" "${new_p95}ms"
+  fi
 }
 
 cli::cmd_config() {
