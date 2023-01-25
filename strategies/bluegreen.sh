@@ -19,6 +19,10 @@ strategy::deploy() {
   log::info "target '${target}': verifying new version ${new_version}"
   driver::deploy "${target}"
   driver::health "${target}"
+
+  # Run expand migration before any traffic shifts
+  migrate::expand "${target}"
+
   state::phase "${target}" "shifting"
   log::info "target '${target}': shifting traffic to new version"
   driver::shift_traffic "${target}" 100

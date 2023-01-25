@@ -6,6 +6,7 @@ load '../../lib/log.sh'
 load '../../lib/state.sh'
 load '../../lib/driver.sh'
 load '../../lib/trap.sh'
+load '../../lib/migrate.sh'
 load '../../lib/strategy.sh'
 load '../../lib/metrics.sh'
 
