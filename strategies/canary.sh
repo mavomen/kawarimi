@@ -24,6 +24,9 @@ strategy::deploy() {
   driver::deploy "${target}"
   driver::health "${target}"
 
+  # Run expand migration before any traffic shifts
+  migrate::expand "${target}"
+
   state::phase "${target}" "canary_step"
   state::set "${target}" "steps" "${steps}"
   state::set "${target}" "current_step_index" "0"
