@@ -43,6 +43,8 @@ source "${SCRIPT_DIR}/../lib/strategy.sh"
 source "${SCRIPT_DIR}/../lib/metrics.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/migrate.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/flags.sh"
 
 # Install central trap for EXIT/INT/TERM (rollback hook framework).
 trap::install
