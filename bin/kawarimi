@@ -41,6 +41,10 @@ source "${SCRIPT_DIR}/../lib/driver.sh"
 source "${SCRIPT_DIR}/../lib/strategy.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/metrics.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/migrate.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/flags.sh"
 
 # Install central trap for EXIT/INT/TERM (rollback hook framework).
 trap::install
@@ -57,6 +61,7 @@ Commands:
   status   --target <name> [--json]
   compare  --target <name> [--json]
   config   validate
+  migrate  --target <name>
 
 Options:
   --help, -h      Show this help message
@@ -235,6 +240,7 @@ cli::dispatch() {
     status)   cli::cmd_status "$@" ;;
     compare)  cli::cmd_compare "$@" ;;
     config)   cli::cmd_config "$@" ;;
+    migrate)  cli::cmd_migrate "$@" ;;
     *)
       log::error "unknown subcommand: ${subcommand}"
       cli::usage
@@ -559,6 +565,53 @@ cli::cmd_config() {
   fi
   log::info "config: valid"
   exit "${EXIT_OK}"
+}
+
+cli::cmd_migrate() {
+  local target="${KAWARIMI_TARGET:-}" remaining=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --target)
+        if [[ $# -lt 2 ]]; then
+          log::error "--target requires a value"
+          exit "${EXIT_USAGE}"
+        fi
+        target="$2"
+        shift 2
+        ;;
+      --target=*)
+        target="${1#--target=}"
+        shift
+        ;;
+      *)
+        remaining+=("$1")
+        shift
+        ;;
+    esac
+  done
+  if [[ -z "${target}" ]]; then
+    log::error "migrate: --target is required"
+    exit "${EXIT_USAGE}"
+  fi
+  if ! config::validate; then
+    exit "${EXIT_USAGE}"
+  fi
+  local path phase
+  path="$(state::path "${target}")"
+  if [[ ! -f "${path}" ]]; then
+    log::error "target '${target}': no deployment state found"
+    exit "${EXIT_USAGE}"
+  fi
+  phase="$(state::get "${target}" "phase")"
+  case "${phase}" in
+    promoted|observing)
+      migrate::contract "${target}"
+      ;;
+    *)
+      log::error "target '${target}': contract migration requires promoted phase (current: ${phase})"
+      exit "${EXIT_USAGE}"
+      ;;
+  esac
 }
 
 # Main entrypoint.
