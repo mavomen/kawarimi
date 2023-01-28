@@ -7,6 +7,7 @@ load '../../lib/state.sh'
 load '../../lib/driver.sh'
 load '../../lib/trap.sh'
 load '../../lib/migrate.sh'
+load '../../lib/flags.sh'
 load '../../lib/strategy.sh'
 
 setup() {
