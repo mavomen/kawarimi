@@ -23,6 +23,7 @@ setup() {
   export KAWARIMI_WEB_K8S_IMAGE_CANARY="web:2.0.0"
   export KAWARIMI_WEB_K8S_IMAGE_STABLE="web:1.0.0"
   export KAWARIMI_WEB_K8S_REPLICAS="3"
+  export KAWARIMI_WEB_K8S_DEPLOYMENT_CANARY="web-canary"
 }
 
 copy_k8s() {
@@ -174,6 +175,57 @@ EOF
   export KAWARIMI_DRY_RUN=1
   : > "${MOCK_KUBECTL_CALLS_FILE}"
   run driver::deploy web
+  [ "${status}" -eq 0 ]
+  [ ! -s "${MOCK_KUBECTL_CALLS_FILE}" ]
+}
+
+@test "driver::shift_traffic canary weight 33 scales stable=2 canary=1" {
+  copy_k8s
+  source "${KAWARIMI_DRIVERS_DIR}/k8s.sh"
+  state::init web canary 1.0.0 2.0.0
+  run driver::shift_traffic web 33
+  [ "${status}" -eq 0 ]
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web --replicas=2"
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web-canary --replicas=1"
+}
+
+@test "driver::shift_traffic canary weight 67 scales stable=1 canary=2" {
+  copy_k8s
+  source "${KAWARIMI_DRIVERS_DIR}/k8s.sh"
+  state::init web canary 1.0.0 2.0.0
+  run driver::shift_traffic web 67
+  [ "${status}" -eq 0 ]
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web --replicas=1"
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web-canary --replicas=2"
+}
+
+@test "driver::shift_traffic canary weight 100 scales canary to total" {
+  copy_k8s
+  source "${KAWARIMI_DRIVERS_DIR}/k8s.sh"
+  state::init web canary 1.0.0 2.0.0
+  run driver::shift_traffic web 100
+  [ "${status}" -eq 0 ]
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web --replicas=0"
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web-canary --replicas=3"
+}
+
+@test "driver::rollback canary scales canary to zero and stable to total" {
+  copy_k8s
+  source "${KAWARIMI_DRIVERS_DIR}/k8s.sh"
+  state::init web canary 1.0.0 2.0.0
+  run driver::rollback web
+  [ "${status}" -eq 0 ]
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web --replicas=3"
+  assert_contains "$(cat "${MOCK_KUBECTL_CALLS_FILE}")" "scale deployment web-canary --replicas=0"
+}
+
+@test "driver::shift_traffic canary dry-run returns 0 without calling kubectl" {
+  copy_k8s
+  source "${KAWARIMI_DRIVERS_DIR}/k8s.sh"
+  state::init web canary 1.0.0 2.0.0
+  export KAWARIMI_DRY_RUN=1
+  : > "${MOCK_KUBECTL_CALLS_FILE}"
+  run driver::shift_traffic web 50
   [ "${status}" -eq 0 ]
   [ ! -s "${MOCK_KUBECTL_CALLS_FILE}" ]
 }
