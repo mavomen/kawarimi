@@ -18,3 +18,23 @@ METRICS_URL=
 MAX_ERROR_RATE=5
 MAX_P95_MS=500
 MAX_REGRESSION_PCT=10
+
+# Kubernetes driver settings (DRIVER=k8s)
+# K8S_NAMESPACE=default
+# K8S_DEPLOYMENT=web
+# K8S_DEPLOYMENT_CANARY=web-canary
+# K8S_SERVICE=web
+# K8S_CONTAINER=app
+# K8S_IMAGE_STABLE=web:1.0.0
+# K8S_IMAGE_CANARY=web:2.0.0
+# K8S_REPLICAS=3
+
+# Docker Swarm driver settings (DRIVER=swarm)
+# SWARM_SERVICE_STABLE=web-stable
+# SWARM_SERVICE_CANARY=web-canary
+# SWARM_SERVICE_PROXY=/etc/nginx/kawarimi-web.upstream.conf
+# SWARM_REPLICAS_STABLE=3
+# SWARM_REPLICAS_CANARY=3
+# SWARM_IMAGE_STABLE=web:1.0.0
+# SWARM_IMAGE_CANARY=web:2.0.0
+# SWARM_PROXY_RELOAD_CMD=nginx -s reload
