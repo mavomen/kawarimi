@@ -1,3 +1,9 @@
 #!/usr/bin/env bash
-# Mock kubectl — prints nothing, exits 0. Tests never touch a real cluster.
+# Mock kubectl — records calls and exits 0. Tests never touch a real cluster.
+# Env:
+#   MOCK_KUBECTL_CALLS_FILE  append "$*" per invocation
+
+if [[ -n "${MOCK_KUBECTL_CALLS_FILE:-}" ]]; then
+  printf '%s\n' "$*" >> "${MOCK_KUBECTL_CALLS_FILE}"
+fi
 exit 0
