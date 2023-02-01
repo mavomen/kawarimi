@@ -109,7 +109,7 @@ teardown() {
   local load_pid=$!
 
   # Run blue-green deploy (sudo env for nginx -s reload)
-  run bash "${BATS_TEST_DIRNAME}/run-deploy.sh" "${KAWARIMI_CONFIG}" bluegreen web 2.0.0
+  run bash "${BATS_TEST_DIRNAME}/run-deploy.sh" "${KAWARIMI_CONFIG}" "${KAWARIMI_STATE_DIR}" bluegreen web 2.0.0
   [ "${status}" -eq 0 ]
 
   # Wait for load loop to finish
