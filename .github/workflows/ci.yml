@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck 0.10.0
+        run: |
+          wget -qO- "https://github.com/koalaman/shellcheck/releases/download/stable/shellcheck-stable.linux.x86_64.tar.xz" \
+            | tar -xJ -C /tmp
+          sudo mv /tmp/shellcheck-stable/shellcheck /usr/local/bin/shellcheck
+          shellcheck --version
+
+      - name: Install bats-core 1.11
+        run: |
+          git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git /tmp/bats-core
+          /tmp/bats-core/install.sh /usr/local
+          bats --version
+
+      - name: Run shellcheck
+        run: shellcheck bin/* lib/*.sh drivers/*.sh strategies/*.sh
+
+      - name: Run bats tests
+        run: bats test/
