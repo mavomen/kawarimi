@@ -64,13 +64,3 @@ scaling the stable and canary Deployments by replica ratio.
 
 The Swarm driver shifts traffic by rewriting weighted upstream config for the
 proxy and reloading it via `SWARM_PROXY_RELOAD_CMD`.
-
-## HAProxy (P3-T5 — explicitly deferred)
-
-HAProxy support is **deferred** and not implemented in v1 of the plain driver.
-The plain driver targets nginx only (`nginx -t` validation, graceful `nginx -s
-reload`, weighted upstream blocks). HAProxy can be added later as a second
-upstream renderer behind the same `driver::shift_traffic` contract without
-changing strategies. The open question in PRD.md §15 ("Is HAProxy support
-required in v1, or is nginx enough for the plain driver?") is answered: nginx
-is enough for v1.
