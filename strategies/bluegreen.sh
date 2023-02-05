@@ -61,7 +61,7 @@ strategy::deploy() {
 
 # strategy::rollback <target> — restore previous version.
 strategy::rollback() {
-  local target="$1" phase reason
+  local target="$1" phase reason rollback_ts
   phase="$(state::get "${target}" "phase" 2>/dev/null || printf 'unknown')"
   case "${phase}" in
     promoted)
@@ -76,6 +76,8 @@ strategy::rollback() {
   driver::rollback "${target}"
   state::phase "${target}" "rolled_back"
   state::set "${target}" "rollback_reason" "${reason}"
+  rollback_ts="$(date -u +"%Y-%m-%dT%H:%M:%S+00:00")"
+  state::set "${target}" "rollback_timestamp" "${rollback_ts}"
 
   # Restore flags on rollback if configured
   local flag_disable_on_rollback
