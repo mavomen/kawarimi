@@ -289,6 +289,10 @@ cli::cmd_deploy() {
   if ! config::validate; then
     exit "${EXIT_USAGE}"
   fi
+  if ! state::lock "${target}"; then
+    log::error "deploy: deployment lock held for target '${target}'"
+    exit "${EXIT_LOCK}"
+  fi
   driver="$(config::get "${target}" "DRIVER")"
   driver::load "${driver}"
   strategy::load "${strategy}"
